@@ -8,12 +8,14 @@ import streamlit as st
 import ai
 import db
 import guide
-from checks import COLORS, LABELS, NOTICE_COLORS, contrast_ratio, find_problems, unchanged_count
+from checks import (
+    COLORS, LABELS, LANGUAGES, NOTICE_COLORS, contrast_ratio, find_problems, lost_details, unchanged_count,
+)
 
 st.set_page_config(page_title="Flyer Lab", page_icon="📄")
 
 EVENT_NAMES = {"view": "開いた数", "speak": "読み上げ", "big": "文字拡大",
-               "invert": "白黒反転", "easy": "やさしい日本語"}
+               "invert": "白黒反転", "easy": "やさしい日本語", "en": "英語", "zh": "中国語"}
 
 
 def page_url(flyer_id):
@@ -70,6 +72,7 @@ def tab_new():
         url = page_url(state["published"])
         st.success("公開しました。")
         show_qr(url, "new")
+        translation_editor(db.get_flyer(state["published"]), "new")
         if st.button("次のチラシを作る"):
             del state["published"]
             st.rerun()
@@ -87,7 +90,7 @@ def tab_new():
                         state["draft"] = {**ai.read_flyer(uploaded.getvalue(), uploaded.type), "ai": True}
                         state["draft_no"] = state.get("draft_no", 0) + 1
                     except ai.ReadError as e:
-                        st.error(str(e))
+                        st.error(f"{e} 急ぐときは、下の「手で入力する」を使ってください。")
     if "draft" not in state:
         if st.button("手で入力する"):
             state["draft"] = {"fields": {}, "easy_content": "", "uncertain": [], "ai": False}
@@ -119,23 +122,96 @@ def show_qr(url, key):
     st.link_button("案内ページを見る", url + "&preview=1")
 
 
+def translation_editor(flyer, prefix):
+    """留学生向けの英語・中国語の翻訳を作り、確認して案内ページに出す。"""
+    st.subheader("英語・中国語の翻訳")
+    state, key = st.session_state, f"trans_{flyer['id']}"
+    saved = db.get_translation(flyer["id"], flyer["fields"])
+    if saved:
+        st.success("案内ページで英語と中国語を選べます。")
+    else:
+        st.caption("まだ翻訳がありません。日本語の内容を直した後も、作り直しが必要です。")
+    if st.button("AIで翻訳を作り直す" if saved else "AIで翻訳を作る", key=f"{prefix}_make_{key}"):
+        with st.spinner("翻訳中…"):
+            try:
+                state[key] = {"source": flyer["fields"], "texts": ai.translate(flyer["fields"])}
+                state["trans_no"] = state.get("trans_no", 0) + 1
+            except ai.ReadError as e:
+                st.error(str(e))
+
+    draft = state.get(key)
+    if draft and draft["source"] != flyer["fields"]:
+        del state[key]  # 翻訳中に日本語が変わったら、古い下書きは使わない
+        draft = None
+    texts = draft["texts"] if draft else saved
+    if not texts:
+        return
+    edited = {}
+    for lang in ("en", "zh"):
+        with st.expander(f"{LANGUAGES[lang]} を確認・修正", expanded=bool(draft)):
+            edited[lang] = {}
+            for name, label in LABELS.items():
+                original = flyer["fields"].get(name)
+                if not original:
+                    edited[lang][name] = ""
+                    continue
+                widget = st.text_area if name == "content" else st.text_input
+                value = widget(f"{label}({original})" if name != "content" else label, value=texts[lang].get(name, ""),
+                               key=f"{prefix}_{key}_{lang}_{name}_{state.get('trans_no', 0)}").strip()
+                edited[lang][name] = value
+                lost = lost_details(original, value, lang)
+                if not value:
+                    st.warning(f"{label}:訳がありません。")
+                elif lost:
+                    st.warning(f"{label}:「{'」「'.join(lost)}」が訳の中に見つかりません。合っているか確認してください。")
+    st.caption("分からない言葉は、その言語が分かる人に見てもらいましょう。案内ページには「AIによる翻訳」と表示されます。")
+    if st.button("この翻訳を案内ページに出す", type="primary", key=f"{prefix}_save_{key}"):
+        db.save_translation(flyer["id"], flyer["fields"], edited)
+        state.pop(key, None)
+        state["trans_no"] = state.get("trans_no", 0) + 1
+        st.rerun()
+
+
+def post_notice(flyer, body):
+    """お知らせを出す。先に日本語を出し、翻訳があるチラシなら後から訳を足す。"""
+    notice_id = db.add_notice(flyer["id"], body)
+    if not db.get_translation(flyer["id"], flyer["fields"]):
+        return
+    with st.spinner("お知らせを翻訳中…"):
+        try:
+            texts = ai.translate({"body": body})
+        except ai.ReadError:
+            st.warning("お知らせは日本語で出しました。翻訳はできなかったので、英語・中国語のページにも日本語で表示されます。")
+            return
+    if any(not texts[lang]["body"] or lost_details(body, texts[lang]["body"], lang) for lang in texts):
+        st.warning("お知らせは日本語で出しました。訳の数字が合わない可能性があるため、翻訳は出していません。")
+        return
+    db.save_translation(f"notice:{notice_id}", {"body": body}, texts)
+
+
 def tab_manage():
     flyers = db.list_flyers()
     if not flyers:
         st.info("公開したチラシがここに並びます。")
         return
     by_id = {f["id"]: f for f in flyers}
-    flyer_id = st.selectbox("チラシ", by_id, format_func=lambda i: by_id[i]["fields"]["event_name"])
+    flyer_id = st.selectbox(
+        "チラシ", by_id,
+        format_func=lambda i: f"{by_id[i]['fields']['event_name']}({by_id[i]['created_at']} 作成)",
+    )
     flyer = by_id[flyer_id]
 
     st.subheader("当日のお知らせ")
     with st.form(f"notice_{flyer_id}", clear_on_submit=True):
         body = st.text_input("お知らせの内容", placeholder="開始が10分遅れます。18:10から始めます。")
         if st.form_submit_button("お知らせを出す") and body.strip():
-            db.add_notice(flyer_id, body.strip())
+            post_notice(flyer, body.strip())
     for n in db.list_notices(flyer_id):
         left, right = st.columns([5, 1])
         left.write(f"{n['created_at']}　{n['body']}")
+        translated = db.get_translation(f"notice:{n['id']}", {"body": n["body"]})
+        if translated:
+            left.caption(f"{translated['en']['body']} ／ {translated['zh']['body']}")
         if right.button("消す", key=f"del_{n['id']}"):
             db.delete_notice(n["id"])
             st.rerun()
@@ -151,6 +227,8 @@ def tab_manage():
     if st.button("保存する", type="primary", disabled=not values["event_name"]):
         db.update_flyer(flyer_id, values, easy, is_public)
         st.success("保存しました。")
+        flyer = db.get_flyer(flyer_id)
+    translation_editor(flyer, "manage")
 
 
 def tab_results():
@@ -185,17 +263,11 @@ def tab_results():
     st.caption("国際的な基準(WCAG)では、通常の文字は4.5以上が目安です。")
 
 
-# ページの言語を日本語と伝える。ブラウザの誤った自動翻訳を防ぎ、読み上げソフトも日本語で読めるようにする
-japanese_page = st.components.v2.component(
-    "japanese_page",
-    js="export default function() { document.documentElement.lang = 'ja'; }",
-)
-japanese_page(key="lang", height=1)
-
 flyer_id = st.query_params.get("id")
 if flyer_id:
     guide.show(flyer_id)
 else:
+    guide.page_language(data={"lang": "ja"}, key="page_language", height=1)
     st.title("Flyer Lab")
     st.write("チラシを、誰でも読める案内ページに。")
     login()

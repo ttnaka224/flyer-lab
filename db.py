@@ -27,6 +27,13 @@ notices = sa.Table(
     sa.Column("body", sa.Text, nullable=False),
     sa.Column("created_at", sa.String, nullable=False),
 )
+# 翻訳。targetは、チラシなら「チラシ番号」、お知らせなら「notice:お知らせ番号」
+translations = sa.Table(
+    "translations", meta,
+    sa.Column("target", sa.String, primary_key=True),
+    sa.Column("source", sa.Text, nullable=False),     # 訳す前の日本語(JSON)
+    sa.Column("texts", sa.Text, nullable=False),      # {"en": {...}, "zh": {...}}(JSON)
+)
 events = sa.Table(
     "events", meta,
     sa.Column("id", sa.Integer, primary_key=True),
@@ -98,11 +105,33 @@ def list_flyers():
 
 
 def add_notice(flyer_id, body):
-    _run(notices.insert().values(flyer_id=flyer_id, body=body, created_at=now()))
+    with engine().begin() as con:
+        result = con.execute(notices.insert().values(flyer_id=flyer_id, body=body, created_at=now()))
+    return result.inserted_primary_key[0]
 
 
 def delete_notice(notice_id):
+    _run(translations.delete().where(translations.c.target == f"notice:{notice_id}"))
     _run(notices.delete().where(notices.c.id == notice_id))
+
+
+def save_translation(target, source, texts):
+    with engine().begin() as con:
+        con.execute(translations.delete().where(translations.c.target == target))
+        con.execute(translations.insert().values(
+            target=target,
+            source=json.dumps(source, ensure_ascii=False, sort_keys=True),
+            texts=json.dumps(texts, ensure_ascii=False),
+        ))
+
+
+def get_translation(target, source):
+    """翻訳を返す。日本語が訳した後に変わっていたら、古い訳を見せないように None を返す。"""
+    with engine().connect() as con:
+        row = con.execute(sa.select(translations).where(translations.c.target == target)).first()
+    if not row or row.source != json.dumps(source, ensure_ascii=False, sort_keys=True):
+        return None
+    return json.loads(row.texts)
 
 
 def list_notices(flyer_id):

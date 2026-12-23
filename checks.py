@@ -1,5 +1,6 @@
 """AIを使わず、自分のプログラムで計算・判定する部分。"""
 import re
+import unicodedata
 
 FACTS = {
     "date_time": "日時",
@@ -10,6 +11,9 @@ FACTS = {
     "contact": "問い合わせ先",
 }
 LABELS = {"event_name": "イベント名", **FACTS, "content": "内容"}
+
+LANGUAGES = {"ja": "日本語", "en": "English", "zh": "中文"}
+MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 # 案内ページの配色(文字, 背景)
 COLORS = {
@@ -63,6 +67,29 @@ def find_problems(fields):
                 f"{LABELS[key]}が電話だけです。電話を使えない人のために、メールやSNSなど文字で連絡できる方法を足しましょう。"
             )
     return problems
+
+
+def lost_details(original, translated, lang):
+    """訳したときに消えたり変わったりした、数字・メールアドレス・URLを返す。"""
+    source = unicodedata.normalize("NFKC", original or "")
+    target = unicodedata.normalize("NFKC", translated or "")
+    lost = []
+    for text in re.findall(r"https?://[!-~]+|[\w.+-]+@[\w.-]+", source, re.ASCII):
+        if text not in target:
+            lost.append(text)
+        source = source.replace(text, " ")
+    if lang == "en":  # 「1月」は January などに変わるので、月の名前で確かめる
+        for month in re.findall(r"(\d{1,2})月", source):
+            number = int(month)
+            name = MONTHS[number - 1] if 1 <= number <= 12 else month
+            if name not in target.lower() and month not in re.findall(r"\d+", target):
+                lost.append(f"{month}月")
+        source = re.sub(r"\d{1,2}月", " ", source)
+    numbers = [n.lstrip("0") or "0" for n in re.findall(r"\d+", target)]
+    for n in re.findall(r"\d+", source):
+        if (n.lstrip("0") or "0") not in numbers:
+            lost.append(n)
+    return lost
 
 
 def unchanged_count(ai_fields, final_fields):
