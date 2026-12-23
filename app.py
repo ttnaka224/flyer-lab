@@ -15,7 +15,7 @@ from checks import (
 st.set_page_config(page_title="Flyer Lab", page_icon="📄")
 
 EVENT_NAMES = {"view": "開いた数", "speak": "読み上げ", "big": "文字拡大",
-               "invert": "白黒反転", "easy": "やさしい日本語", "en": "英語", "zh": "中国語"}
+               "invert": "白黒反転", "en": "英語", "zh": "中国語"}
 
 
 def page_url(flyer_id):
@@ -47,7 +47,7 @@ def login():
     st.stop()
 
 
-def edit_fields(fields, easy_content, prefix, uncertain=(), from_ai=False):
+def edit_fields(fields, prefix, uncertain=(), from_ai=False):
     """内容の入力欄を並べ、入力された値を返す。"""
     values = {}
     for key, label in LABELS.items():
@@ -57,8 +57,7 @@ def edit_fields(fields, easy_content, prefix, uncertain=(), from_ai=False):
             st.warning(f"{label}:AIの自信が低い項目です。元のチラシを確認してください。")
         elif from_ai and not fields.get(key):
             st.caption(f"{label}:チラシに書かれていないと判断しました。")
-    easy = st.text_area("やさしい日本語(内容)", value=easy_content, key=f"{prefix}_easy").strip()
-    return values, easy
+    return values
 
 
 def show_problems(values):
@@ -93,21 +92,20 @@ def tab_new():
                         st.error(f"{e} 急ぐときは、下の「手で入力する」を使ってください。")
     if "draft" not in state:
         if st.button("手で入力する"):
-            state["draft"] = {"fields": {}, "easy_content": "", "uncertain": [], "ai": False}
+            state["draft"] = {"fields": {}, "uncertain": [], "ai": False}
             state["draft_no"] = state.get("draft_no", 0) + 1
             st.rerun()
         return
 
     draft = state["draft"]
     st.subheader("内容を確認・修正")
-    values, easy = edit_fields(draft["fields"], draft["easy_content"],
-                               f"draft{state['draft_no']}", draft["uncertain"], draft["ai"])
+    values = edit_fields(draft["fields"], f"draft{state['draft_no']}", draft["uncertain"], draft["ai"])
     show_problems(values)
     checked = st.checkbox("元のチラシと見比べて、内容を確認しました", key=f"ok{state['draft_no']}")
     if st.button("公開してQRを作る", type="primary", disabled=not (checked and values["event_name"])):
         ai_fields = draft["fields"] if draft["ai"] else None
         ai_same = unchanged_count(ai_fields, values) if ai_fields else None
-        state["published"] = db.add_flyer(values, easy, ai_fields, ai_same)
+        state["published"] = db.add_flyer(values, ai_fields, ai_same)
         del state["draft"]
         st.rerun()
 
@@ -221,11 +219,11 @@ def tab_manage():
 
     st.subheader("内容を直す")
     st.caption("直しても、QRコードはそのまま使えます。")
-    values, easy = edit_fields(flyer["fields"], flyer["easy_content"], f"edit_{flyer_id}")
+    values = edit_fields(flyer["fields"], f"edit_{flyer_id}")
     show_problems(values)
     is_public = st.toggle("公開する", value=flyer["is_public"], key=f"pub_{flyer_id}")
     if st.button("保存する", type="primary", disabled=not values["event_name"]):
-        db.update_flyer(flyer_id, values, easy, is_public)
+        db.update_flyer(flyer_id, values, is_public)
         st.success("保存しました。")
         flyer = db.get_flyer(flyer_id)
     translation_editor(flyer, "manage")

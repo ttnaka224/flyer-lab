@@ -147,16 +147,15 @@ def show(flyer_id):
     words = WORDS[lang]
     fields = flyer["fields"] if lang == "ja" else translated[lang]
 
-    col1, col2, col3 = st.columns(3)
+    col1, col2 = st.columns(2)
     big = col1.toggle(words["big"], key="big")
     invert = col2.toggle(words["invert"], key="invert")
-    easy = lang == "ja" and col3.toggle("やさしい日本語", disabled=not flyer["easy_content"], key="easy")
-    for on, kind in ((big, "big"), (invert, "invert"), (easy, "easy"), (lang != "ja", lang)):
+    for on, kind in ((big, "big"), (invert, "invert"), (lang != "ja", lang)):
         if on:
             _log_once(flyer_id, kind)
     _style(big, invert)
 
-    content = flyer["easy_content"] if easy else fields["content"]
+    content = fields["content"]
     facts = [(words[key], fields[key]) for key in FACTS if fields.get(key)]
 
     stop = ". " if lang == "en" else "。"

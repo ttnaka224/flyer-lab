@@ -15,7 +15,7 @@ flyers = sa.Table(
     sa.Column("fields", sa.Text, nullable=False),     # 人が確認した内容(JSON)
     sa.Column("ai_fields", sa.Text),                  # AIが最初に読み取った内容(JSON)
     sa.Column("ai_same", sa.Integer),                 # 公開時、人が直さずに済んだ項目数
-    sa.Column("easy_content", sa.Text, nullable=False),
+    sa.Column("easy_content", sa.Text, nullable=False),  # 今は使わない列(公開済みの表に合わせて残す)
     sa.Column("is_public", sa.Boolean, nullable=False),
     sa.Column("created_at", sa.String, nullable=False),
     sa.Column("updated_at", sa.String, nullable=False),
@@ -74,21 +74,21 @@ def _to_dict(row):
     return d
 
 
-def add_flyer(fields, easy_content, ai_fields, ai_same):
+def add_flyer(fields, ai_fields, ai_same):
     flyer_id = secrets.token_urlsafe(8)
     _run(flyers.insert().values(
         id=flyer_id,
         fields=json.dumps(fields, ensure_ascii=False),
         ai_fields=json.dumps(ai_fields, ensure_ascii=False) if ai_fields else None,
-        ai_same=ai_same, easy_content=easy_content, is_public=True, created_at=now(), updated_at=now(),
+        ai_same=ai_same, easy_content="", is_public=True, created_at=now(), updated_at=now(),
     ))
     return flyer_id
 
 
-def update_flyer(flyer_id, fields, easy_content, is_public):
+def update_flyer(flyer_id, fields, is_public):
     _run(flyers.update().where(flyers.c.id == flyer_id).values(
         fields=json.dumps(fields, ensure_ascii=False),
-        easy_content=easy_content, is_public=is_public, updated_at=now(),
+        is_public=is_public, updated_at=now(),
     ))
 
 

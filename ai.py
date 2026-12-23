@@ -19,7 +19,6 @@ PROMPT = """これはイベントや団体のチラシ画像です。書かれ�
 - how_to_apply: 申込方法
 - contact: 問い合わせ先
 - content: 内容の要約(200字以内)
-- easy_content: contentを「やさしい日本語」に書き換えたもの。1文を短くし、難しい言葉や敬語を避ける。情報を足さない
 - uncertain: 読み取りに自信がない項目のキーのリスト
 
 チラシに書かれていない項目は null にしてください。推測で埋めてはいけません。
@@ -102,6 +101,5 @@ def _clean(data):
     uncertain = data.get("uncertain") or []
     return {
         "fields": {key: text(data.get(key)) for key in LABELS},
-        "easy_content": text(data.get("easy_content")),
         "uncertain": [k for k in uncertain if k in LABELS] if isinstance(uncertain, list) else [],
     }
